@@ -10,7 +10,7 @@ import (
 // RegisterHandler обрабатывает регистрацию нового пользователя
 func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		http.Error(w, "Метод недоступен", http.StatusMethodNotAllowed)
 		return
 	}
 
@@ -32,7 +32,89 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	// - 400 для невалидных данных, 409 для дубликатов, 500 для внутренних ошибок
 	// - Не забудьте установить Content-Type: application/json для ответа
 
-	http.Error(w, "Registration not implemented", http.StatusNotImplemented)
+	// Шаг 1: Распарсиваем тело запроса в структуру RegisterRequest
+	var request RegisterRequest
+	err := parseJSONRequest(r, &request)
+	if err != nil {
+		sendErrorResponse(w, err.Error(), http.StatusBadRequest)
+		Log(Debug, "некорректный JSON, ошибка: %v", err.Error())
+		return
+	}
+
+	// Шаг 2: Валидация обязательных полей
+	if request.Email == "" || request.Username == "" || request.Password == "" {
+		sendErrorResponse(w, "Все поля обязательны для заполнения", http.StatusBadRequest)
+		Log(Debug, "Все поля обязательны для заполнения")
+		return
+	}
+
+	// Шаг 3: Проверка формата email и пароля
+	if err := ValidateEmail(request.Email); err != nil {
+		sendErrorResponse(w, err.Error(), http.StatusBadRequest)
+		Log(Debug, "Ошибка валидации почтового адреса %v", err.Error())
+		return
+	}
+	if err := ValidatePassword(request.Password); err != nil {
+		sendErrorResponse(w, err.Error(), http.StatusBadRequest)
+		Log(Debug, "Ошибка валидации пароля %v", err.Error())
+		return
+	}
+
+	// Шаг 4: Проверка уникальности email
+	exists, err := UserExistsByEmail(request.Email)
+	if err != nil {
+		sendErrorResponse(w, err.Error(), http.StatusInternalServerError)
+		Log(Debug, "Ошибка при проверке почтового адреса %v", err.Error())
+		return
+	}
+	if exists {
+		sendErrorResponse(w, fmt.Sprintf("Пользователь с указанным почтовым адресом (%s) уже существует", request.Email), http.StatusConflict)
+		Log(Debug, "Пользователь с указанным почтовым адресом (%s) уже существует", request.Email)
+		return
+	}
+
+	// Шаг 6. Проверка пароля на удовлетворение политик безопасности
+	err = ValidatePassword(request.Password)
+	if err != nil {
+		sendErrorResponse(w, err.Error(), http.StatusBadRequest)
+		Log(Debug, "Несоответствие требованиям безопасности %v", err.Error())
+		return
+	}
+
+	// Шаг 7: Попытка хешировать пароль
+	hashedPassword, err := HashPassword(request.Password)
+	if err != nil {
+		sendErrorResponse(w, "Ошибка хеширования пароля", http.StatusInternalServerError)
+		Log(Error, "Ошибка хеширования пароля")
+		return
+	}
+
+	// Шаг 8: Попытка добавить пользователя в БД
+	user, err := CreateUser(request.Email, request.Username, hashedPassword)
+	if err != nil {
+		sendErrorResponse(w, err.Error(), http.StatusInternalServerError)
+		Log(Error, "Ошибка при добавлении пользователя %v", err.Error())
+		return
+	}
+
+	// Шаг 9: Генерируем JWT токен
+	token, err := GenerateToken(*user)
+	if err != nil {
+		sendErrorResponse(w, err.Error(), http.StatusInternalServerError)
+		Log(Error, "Ошибка при генерации токена %v", err.Error())
+		return
+	}
+
+	// Шаг 10: Формируем ответ
+	response := map[string]interface{}{
+		"token":    token,
+		"userId":   user.ID,
+		"email":    user.Email,
+		"username": user.Username,
+	}
+
+	// Шаг 11. Отправляем ответ
+	sendJSONResponse(w, response, http.StatusCreated)
 }
 
 // LoginHandler обрабатывает вход пользователя
@@ -58,13 +140,60 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 	// - Используйте HTTP статус 401 для неверных учетных данных
 	// - Не возвращайте password_hash в ответе
 
-	http.Error(w, "Login not implemented", http.StatusNotImplemented)
+	// Шаг 1: Распарсиваем тело запроса в структуру LoginRequest
+	var request LoginRequest
+	err := parseJSONRequest(r, &request)
+	if err != nil {
+		sendErrorResponse(w, err.Error(), http.StatusBadRequest)
+		Log(Debug, "Некорректный JSON, ошибка: %v", err.Error())
+		return
+	}
+
+	// Шаг 2: Валидация обязательных полей
+	if request.Email == "" || request.Password == "" {
+		sendErrorResponse(w, "Все поля обязательны для заполнения", http.StatusBadRequest)
+		Log(Debug, "Все поля обязательны для заполнения")
+		return
+	}
+
+	// Шаг 3: Проверка формата email
+	if err := ValidateEmail(request.Email); err != nil {
+		sendErrorResponse(w, err.Error(), http.StatusBadRequest)
+		Log(Debug, "Ошибка валидации почтового адреса %v", err.Error())
+		return
+	}
+
+	// Шаг 4: Поиск пользователя по email
+	user, err := GetUserByEmail(request.Email)
+	if err != nil {
+		sendErrorResponse(w, "Неправильно введен почтовый адрес или пароль", http.StatusUnauthorized)
+		Log(Info, "Пользователь с e-mail %s не найден", request.Email)
+		return
+	}
+
+	// Шаг 5: Проверка пароля
+	if !CheckPassword(request.Password, user.PasswordHash) {
+		sendErrorResponse(w, "Неправильно введен почтовый адрес или пароль", http.StatusUnauthorized)
+		Log(Info, "Неверный пароль для e-mail %s", request.Email)
+		return
+	}
+
+	// Шаг 6: Генерация JWT токена
+	token, err := GenerateToken(*user)
+	if err != nil {
+		sendErrorResponse(w, err.Error(), http.StatusInternalServerError)
+		Log(Error, "Ошибка при генерации токена %v", err.Error())
+		return
+	}
+
+	// Шаг 7. Отправляем ответ
+	sendJSONResponse(w, token, http.StatusOK)
 }
 
 // ProfileHandler возвращает профиль текущего пользователя
 func ProfileHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		http.Error(w, "Метод недоступен", http.StatusMethodNotAllowed)
 		return
 	}
 
@@ -81,7 +210,30 @@ func ProfileHandler(w http.ResponseWriter, r *http.Request) {
 	// - Если пользователь не найден - верните 404
 	// - Не включайте password_hash в ответ
 
-	http.Error(w, "Profile not implemented", http.StatusNotImplemented)
+	// Шаг 1: Получаем ID пользователя из контекста
+	userID, ok := GetUserIDFromContext(r)
+	if !ok {
+		sendErrorResponse(w, "Пользователь не определен", http.StatusInternalServerError)
+		return
+	}
+
+	// Шаг 2: Загружаем данные пользователя из БД
+	user, err := GetUserByID(userID)
+	if err != nil {
+		Log(Info, "Ошибка БД %v", err.Error())
+		sendErrorResponse(w, "Внутренняя ошибка БД", http.StatusInternalServerError)
+		return
+	}
+
+	// Шаг 3: Формируем ответ
+	response := map[string]interface{}{
+		"userId":   user.ID,
+		"email":    user.Email,
+		"username": user.Username,
+	}
+
+	// Шаг 4. Отправляем данные
+	sendJSONResponse(w, response, http.StatusOK)
 }
 
 // HealthHandler проверяет состояние сервиса
@@ -89,7 +241,7 @@ func HealthHandler(w http.ResponseWriter, r *http.Request) {
 	// Проверяем подключение к БД
 	if db != nil {
 		if err := db.Ping(); err != nil {
-			http.Error(w, "Database connection failed", http.StatusServiceUnavailable)
+			http.Error(w, "Ошибка соединения с БД", http.StatusServiceUnavailable)
 			return
 		}
 	}
@@ -132,35 +284,4 @@ func parseJSONRequest(r *http.Request, v interface{}) error {
 	decoder.DisallowUnknownFields() // Строгая проверка полей
 
 	return decoder.Decode(v)
-}
-
-// validateRegisterRequest валидирует данные регистрации
-func validateRegisterRequest(req *RegisterRequest) error {
-	if req.Email == "" {
-		return fmt.Errorf("email is required")
-	}
-	if req.Username == "" {
-		return fmt.Errorf("username is required")
-	}
-	if req.Password == "" {
-		return fmt.Errorf("password is required")
-	}
-
-	// TODO: Добавьте дополнительные проверки
-	// - Используйте ValidateEmail() и ValidatePassword() из auth.go
-	// - Проверьте длину username (например, минимум 3 символа)
-	// - Проверьте что username содержит только допустимые символы
-
-	return nil
-}
-
-// validateLoginRequest валидирует данные входа
-func validateLoginRequest(req *LoginRequest) error {
-	if req.Email == "" {
-		return fmt.Errorf("email is required")
-	}
-	if req.Password == "" {
-		return fmt.Errorf("password is required")
-	}
-	return nil
 }

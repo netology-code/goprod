@@ -1,10 +1,10 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"net/http"
-	// TODO: Добавьте необходимые импорты:
-	// "context"
-	// "strings"
+	"strings"
 )
 
 // AuthMiddleware проверяет JWT токен и устанавливает контекст пользователя
@@ -30,8 +30,33 @@ func AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		// - context.WithValue(r.Context(), "userID", claims.UserID)
 		// - next.ServeHTTP(w, r.WithContext(ctx))
 
-		// Временная заглушка - УДАЛИТЕ после реализации!
-		http.Error(w, "Middleware not implemented", http.StatusNotImplemented)
+		// Получаем заголовок Authorization из запроса
+		authHeader := r.Header.Get("Authorization")
+		if authHeader == "" {
+			http.Error(w, "Authorization header missing", http.StatusUnauthorized)
+			Log(Debug, "Authorization header missing")
+			return
+		}
+		// Проверяем формат "Bearer <token>"
+		const bearerPrefix = "Bearer "
+		if !strings.HasPrefix(authHeader, bearerPrefix) {
+			http.Error(w, "Invalid authorization header format", http.StatusUnauthorized)
+			Log(Debug, "Invalid authorization header format")
+			return
+		}
+		authHeader = strings.TrimPrefix(authHeader, bearerPrefix)
+		// Валидируем токен
+		claims, err := ValidateToken(authHeader)
+		if err != nil {
+			fmt.Printf("Error: %v", err)
+			http.Error(w, fmt.Sprintf("Invalid token: %v", err), http.StatusUnauthorized)
+			Log(Info, "Invalid token: %v", err)
+			return
+		}
+		// Добавляем данные пользователя в контекст запроса
+		ctx := context.WithValue(r.Context(), "userID", claims.UserID)
+		next.ServeHTTP(w, r.WithContext(ctx))
+		Log(Debug, "Token valid, set context for userID - %d", claims.UserID)
 	}
 }
 
@@ -44,7 +69,6 @@ func GetUserIDFromContext(r *http.Request) (int, bool) {
 	// 2. Проведите type assertion к int
 	// 3. Верните значение и булевый флаг успешности
 	//
-	// Пример: userID, ok := r.Context().Value("userID").(int)
-
-	return 0, false
+	userID, ok := r.Context().Value("userID").(int)
+	return userID, ok
 }

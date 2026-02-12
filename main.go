@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/joho/godotenv"
 )
@@ -12,6 +13,21 @@ func main() {
 	// Загрузка переменных окружения из .env файла
 	if err := godotenv.Load(); err != nil {
 		log.Println("Warning: .env file not found")
+	}
+
+	// Инициализация логгера
+	logLevelStr := strings.ToUpper(getEnv("LOG_LEVEL", "Info"))
+	switch logLevelStr {
+	case "DEBUG":
+		logLevel = Debug
+	case "WARN":
+		logLevel = Warn
+	case "ERROR":
+		logLevel = Error
+	case "FATAL":
+		logLevel = Fatal
+	default:
+		logLevel = Info
 	}
 
 	// Инициализация JWT секретного ключа
@@ -32,7 +48,7 @@ func main() {
 	http.HandleFunc("/health", HealthHandler)
 
 	// Запуск сервера
-	port := getEnv("SERVER_PORT", "8080")
+	port := getEnv("SERVER_PORT", "8081")
 	log.Printf("🚀 Server starting on port %s", port)
 	log.Printf("📝 Register: POST http://localhost:%s/register", port)
 	log.Printf("🔐 Login: POST http://localhost:%s/login", port)
@@ -45,6 +61,7 @@ func main() {
 // getEnv получает значение переменной окружения или возвращает значение по умолчанию
 func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
+		log.Printf("%s", value)
 		return value
 	}
 	return defaultValue

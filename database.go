@@ -24,24 +24,29 @@ func InitDB() error {
 	//
 	// Переменные окружения: DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME
 
-	connStr := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
-		getEnv("DB_HOST", "localhost"),
-		getEnv("DB_PORT", "5432"),
-		getEnv("DB_USER", "postgres"),
-		getEnv("DB_PASSWORD", "postgres"),
-		getEnv("DB_NAME", "secure_service"),
-	)
+	// Получаем параметры из переменных окружения
+	host := getEnv("DB_HOST", "")
+	port := getEnv("DB_PORT", "")
+	user := getEnv("DB_USER", "")
+	password := getEnv("DB_PASSWORD", "")
+	dbName := getEnv("DB_NAME", "")
 
+	// Составляем строку подключения
+	connStr := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable", host, port, user, password, dbName)
+
+	// Открываем соединение с базой данных
 	var err error
 	db, err = sql.Open("postgres", connStr)
 	if err != nil {
-		return fmt.Errorf("failed to open database: %v", err)
+		return fmt.Errorf("не удалось открыть соединение с базой данных: %w", err)
 	}
 
+	// Проверяем подключение
 	if err := db.Ping(); err != nil {
-		return fmt.Errorf("failed to ping database: %v", err)
+		return fmt.Errorf("не удалось проверить подключение к базе данных: %w", err)
 	}
 
+	Log(Info, "Подключение к базе данных установлено успешно!")
 	return nil
 }
 
@@ -67,7 +72,32 @@ func CreateUser(email, username, passwordHash string) (*User, error) {
 	//
 	// НИКОГДА не используйте fmt.Sprintf для построения SQL запросов!
 
-	return nil, fmt.Errorf("not implemented - реализуйте создание пользователя")
+	// return nil, fmt.Errorf("not implemented - реализуйте создание пользователя")
+
+	// Параметризованный SQL-запрос для добавления пользователя
+	const createUserStmt = `
+        INSERT INTO users (email, username, password_hash)
+        VALUES ($1, $2, $3)
+        RETURNING id, created_at
+    `
+
+	// Выполняем запрос с передачей значений через аргументы
+	row := db.QueryRow(createUserStmt, email, username, passwordHash)
+
+	// Готовим пустую структуру User для заполнения результатов
+	var user User
+
+	// Читаем возвращаемые значения (id и created_at) из базы данных
+	err := row.Scan(&user.ID, &user.CreatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("не удалось сохранить пользователя: %w", err)
+	}
+
+	// Устанавливаем остальные поля вручную
+	user.Email = email
+	user.Username = username
+
+	return &user, nil
 }
 
 // GetUserByEmail находит пользователя по email
@@ -84,7 +114,40 @@ func GetUserByEmail(email string) (*User, error) {
 	//
 	// Подсказка: используйте sql.ErrNoRows для проверки отсутствия результата
 
-	return nil, fmt.Errorf("not implemented - реализуйте поиск пользователя по email")
+	// Параметризованный SQL-запрос для выбора пользователя по email
+	const selectUserStmt = `
+        SELECT id, email, username, password_hash, created_at
+        FROM users
+        WHERE email = $1
+    `
+
+	// Выполняем запрос с параметрами
+	row := db.QueryRow(selectUserStmt, email)
+
+	// Создаем экземпляр структуры User для сканирования данных
+	var user User
+
+	// Читаем данные из строки в структуру User
+	err := row.Scan(
+		&user.ID,
+		&user.Email,
+		&user.Username,
+		&user.PasswordHash,
+		&user.CreatedAt,
+	)
+
+	// Проверяем ошибки
+	if err != nil {
+		if err == sql.ErrNoRows {
+			// Специальная ошибка, если пользователь не найден
+			return nil, fmt.Errorf("пользователь с таким email не существует")
+		}
+		// Общая ошибка подключения к базе данных
+		return nil, fmt.Errorf("ошибка чтения данных пользователя: %w", err)
+	}
+
+	// Всё прошло успешно, возвращаем пользователя
+	return &user, nil
 }
 
 // GetUserByID находит пользователя по ID
@@ -99,7 +162,39 @@ func GetUserByID(userID int) (*User, error) {
 	//
 	// Запрос: SELECT id, email, username, created_at FROM users WHERE id = $1
 
-	return nil, fmt.Errorf("not implemented - реализуйте поиск пользователя по ID")
+	// Параметризованный SQL-запрос для выборки пользователя по ID
+	const selectUserStmt = `
+        SELECT id, email, username, created_at
+        FROM users
+        WHERE id = $1
+    `
+
+	// Выполняем запрос с передачей идентификатора пользователя
+	row := db.QueryRow(selectUserStmt, userID)
+
+	// Создаем экземпляр структуры User для хранения данных
+	var user User
+
+	// Читаем данные из результата запроса в структуру User
+	err := row.Scan(
+		&user.ID,
+		&user.Email,
+		&user.Username,
+		&user.CreatedAt,
+	)
+
+	// Проверяем ошибки
+	if err != nil {
+		if err == sql.ErrNoRows {
+			// Если пользователь не найден, возвращаем специальную ошибку
+			return nil, fmt.Errorf("пользователь с таким ID не существует")
+		}
+		// Иначе возвращаем общую ошибку работы с базой данных
+		return nil, fmt.Errorf("ошибка чтения данных пользователя: %w", err)
+	}
+
+	// Всё прошло успешно, возвращаем пользователя
+	return &user, nil
 }
 
 // UserExistsByEmail проверяет, существует ли пользователь с данным email
@@ -115,7 +210,20 @@ func UserExistsByEmail(email string) (bool, error) {
 	//
 	// Это эффективнее чем получать полную запись пользователя
 
-	return false, fmt.Errorf("not implemented - реализуйте проверку существования пользователя")
+	// Параметризованный SQL-запрос для проверки существования пользователя
+	const checkUserStmt = `
+          SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)
+      `
+
+	// Выполняем запрос с передачей email в качестве параметра
+	var exists bool
+	err := db.QueryRow(checkUserStmt, email).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("ошибка при проверке существования пользователя: %w", err)
+	}
+
+	// Возвращаем результат проверки и nil ошибку
+	return exists, nil
 }
 
 // GetDB возвращает подключение к базе данных (для тестирования)
