@@ -1,0 +1,21 @@
+mode: set
+shortener_new/main.go:18.60,24.34 3 1
+shortener_new/main.go:24.34,27.3 2 1
+shortener_new/main.go:29.2,30.16 2 1
+shortener_new/main.go:30.16,33.3 2 0
+shortener_new/main.go:35.2,39.37 2 1
+shortener_new/main.go:43.61,47.16 3 1
+shortener_new/main.go:47.16,50.3 2 1
+shortener_new/main.go:51.2,51.52 1 1
+shortener_new/main.go:54.13,58.2 3 0
+shortener_new/shortener.go:20.38,24.2 1 1
+shortener_new/shortener.go:27.69,28.30 1 1
+shortener_new/shortener.go:28.30,30.3 1 1
+shortener_new/shortener.go:33.2,38.13 5 1
+shortener_new/shortener.go:38.13,41.3 2 0
+shortener_new/shortener.go:43.2,44.21 2 1
+shortener_new/shortener.go:48.69,53.9 4 1
+shortener_new/shortener.go:53.9,55.3 1 1
+shortener_new/shortener.go:56.2,56.25 1 1
+shortener_new/shortener.go:60.41,64.2 3 1
+shortener_new/shortener.go:67.34,70.2 2 1

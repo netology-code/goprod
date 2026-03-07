@@ -1,68 +1,58 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"net/http"
-	"os"
-	"strings"
-
-	"github.com/joho/godotenv"
 )
 
-func main() {
-	// Загрузка переменных окружения из .env файла
-	if err := godotenv.Load(); err != nil {
-		log.Println("Warning: .env file not found")
-	}
-
-	// Инициализация логгера
-	logLevelStr := strings.ToUpper(getEnv("LOG_LEVEL", "Info"))
-	switch logLevelStr {
-	case "DEBUG":
-		logLevel = Debug
-	case "WARN":
-		logLevel = Warn
-	case "ERROR":
-		logLevel = Error
-	case "FATAL":
-		logLevel = Fatal
-	default:
-		logLevel = Info
-	}
-
-	// Инициализация JWT секретного ключа
-	InitAuth()
-
-	// TODO: Инициализация подключения к базе данных
-	// Используйте функцию InitDB() из database.go
-	if err := InitDB(); err != nil {
-		log.Fatal("Failed to connect to database:", err)
-	}
-	defer CloseDB()
-
-	// TODO: Настройка HTTP маршрутов
-	// Используйте обработчики из handlers.go
-	http.HandleFunc("/register", RegisterHandler)
-	http.HandleFunc("/login", LoginHandler)
-	http.HandleFunc("/profile", AuthMiddleware(ProfileHandler))
-	http.HandleFunc("/health", HealthHandler)
-
-	// Запуск сервера
-	port := getEnv("SERVER_PORT", "8081")
-	log.Printf("🚀 Server starting on port %s", port)
-	log.Printf("📝 Register: POST http://localhost:%s/register", port)
-	log.Printf("🔐 Login: POST http://localhost:%s/login", port)
-	log.Printf("👤 Profile: GET http://localhost:%s/profile (requires token)", port)
-	log.Printf("❤️  Health: GET http://localhost:%s/health", port)
-
-	log.Fatal(http.ListenAndServe(":"+port, nil))
+// Структура данных для ответа обработчика ссылок
+type ShortenResponse struct {
+	ShortURL    string `json:"short_url"`
+	OriginalURL string `json:"original_url"`
 }
 
-// getEnv получает значение переменной окружения или возвращает значение по умолчанию
-func getEnv(key, defaultValue string) string {
-	if value := os.Getenv(key); value != "" {
-		log.Printf("%s", value)
-		return value
+var shortener = NewURLShortener()
+
+// Хэндлер для обработчика ссылок
+func handleShorten(w http.ResponseWriter, r *http.Request) {
+	var data struct {
+		URL string `json:"url"`
 	}
-	return defaultValue
+	// Попытка прочитать json
+	err := json.NewDecoder(r.Body).Decode(&data)
+	if err != nil || data.URL == "" {
+		http.Error(w, "Ошибочное тело запроса", http.StatusBadRequest)
+		return
+	}
+	// Попытка "обрезать" ссылку
+	shortID, err := shortener.Shorten(data.URL)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// Формируем ответ в соответствии со структурой данных
+	response := ShortenResponse{
+		ShortURL:    shortID,
+		OriginalURL: data.URL,
+	}
+	json.NewEncoder(w).Encode(response)
+}
+
+// Хэндлер переадресации с видимого короткого URL на оригинальный
+func handleRedirect(w http.ResponseWriter, r *http.Request) {
+	shortID := r.URL.Path[len("/"):]
+	// Попытка соспоставить URL'ы
+	originalURL, err := shortener.GetOriginal(shortID)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	http.Redirect(w, r, originalURL, http.StatusFound)
+}
+
+func main() {
+	http.HandleFunc("/shorten", handleShorten)
+	http.HandleFunc("/", handleRedirect)
+	log.Fatal(http.ListenAndServe(":8080", nil))
 }
